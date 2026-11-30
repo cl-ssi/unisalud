@@ -8,8 +8,9 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Checks one patient against FONASA and, when FONASA has a death date, saves it
- * on the patient and marks their Gestión Demanda cases as "fallecido".
+ * Checks one patient against MINSAL API Personas and, when it has a death date
+ * (fechaDefuncion), saves it on the patient and marks their Gestión Demanda
+ * cases as "fallecido".
  */
 class DeceasedPatientChecker
 {
@@ -18,7 +19,7 @@ class DeceasedPatientChecker
     public const NO_DEATH_FIELD = 'no_death_field';
     public const ERROR = 'error';
 
-    public function __construct(protected FonasaService $fonasa = new FonasaService())
+    public function __construct(protected ApiPersonasService $personas = new ApiPersonasService())
     {
     }
 
@@ -32,14 +33,14 @@ class DeceasedPatientChecker
             return ['result' => self::ERROR, 'error' => 'Paciente sin RUN'];
         }
 
-        $beneficiary = $this->fonasa->find($identifier->value, $identifier->dv);
-        if (isset($beneficiary['error'])) {
-            return ['result' => self::ERROR, 'error' => $beneficiary['error']];
+        $person = $this->personas->find($identifier->value, $identifier->dv);
+        if (isset($person['error'])) {
+            return ['result' => self::ERROR, 'error' => $person['error']];
         }
 
-        $date = FonasaService::deathDate($beneficiary);
+        $date = ApiPersonasService::deathDate($person);
         if (! $date) {
-            return ['result' => FonasaService::hasDeathDateField($beneficiary) ? self::ALIVE : self::NO_DEATH_FIELD];
+            return ['result' => ApiPersonasService::hasDeathDateField($person) ? self::ALIVE : self::NO_DEATH_FIELD];
         }
 
         return ['result' => self::DECEASED, 'date' => $date, 'cases' => $this->markDeceased($user, $date, $byUserId)];
@@ -62,7 +63,7 @@ class DeceasedPatientChecker
                 ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '<>', 'fallecido'))
                 ->get();
 
-            $text = 'Fallecido según FONASA (fecha de defunción ' . Carbon::parse($date)->format('d-m-Y') . ')';
+            $text = 'Fallecido según API Personas MINSAL (fecha de defunción ' . Carbon::parse($date)->format('d-m-Y') . ')';
             foreach ($cases as $case) {
                 $case->update(['status' => 'fallecido']);
                 $case->events()->create([

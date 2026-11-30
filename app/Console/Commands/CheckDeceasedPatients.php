@@ -2,16 +2,15 @@
 
 namespace App\Console\Commands;
 
-use App\Models\DemandManagementWaitlist;
 use App\Models\User;
+use App\Services\ApiPersonasService;
 use App\Services\DeceasedPatientChecker;
-use App\Services\FonasaService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * Checks the patients of open Gestión Demanda cases against FONASA (through
- * WSSSI_URL) and marks the deceased ones. Patients already deceased or whose
+ * Checks the patients of open Gestión Demanda cases against MINSAL API Personas
+ * (fechaDefuncion) and marks the deceased ones. Patients already deceased or whose
  * cases are all "fallecido" are skipped. It resumes where the previous run
  * stopped, so it can be run in batches (--limit) until it reports the end.
  */
@@ -19,28 +18,28 @@ class CheckDeceasedPatients extends Command
 {
     protected $signature = 'waitlist:check-deceased
         {--limit=500 : Patients to check in this run (0 = all)}
-        {--sleep=200 : Pause between FONASA calls, in milliseconds}
+        {--sleep=200 : Pause between API Personas calls, in milliseconds}
         {--all-cases : Include patients whose cases are all closed}
         {--restart : Start again from the first patient}
         {--dry-run : Only report, change nothing}
         {--run= : Check a single RUN (e.g. 12345678-9)}';
 
-    protected $description = 'Mark Gestión Demanda patients deceased according to FONASA';
+    protected $description = 'Mark Gestión Demanda patients deceased according to MINSAL API Personas';
 
     private const CURSOR_KEY = 'waitlist:check-deceased:last-user-id';
 
-    public function handle(FonasaService $fonasa): int
+    public function handle(ApiPersonasService $personas): int
     {
-        if (! FonasaService::isConfigured()) {
-            $this->error('WSSSI_URL is not configured.');
+        if (! ApiPersonasService::isConfigured()) {
+            $this->error('API Personas is not configured (API_PERSONAS_*).');
 
             return self::FAILURE;
         }
 
-        $checker = new DeceasedPatientChecker($fonasa);
+        $checker = new DeceasedPatientChecker($personas);
 
         if ($run = $this->option('run')) {
-            return $this->checkSingleRun($fonasa, $checker, $run);
+            return $this->checkSingleRun($personas, $checker, $run);
         }
 
         if ($this->option('restart')) {
@@ -76,7 +75,7 @@ class CheckDeceasedPatients extends Command
         $bar = $this->output->createProgressBar($users->count());
 
         foreach ($users as $user) {
-            $result = $dryRun ? $this->dryCheck($fonasa, $user) : $checker->check($user);
+            $result = $dryRun ? $this->dryCheck($personas, $user) : $checker->check($user);
             $counts[$result['result']]++;
             $cases += $result['cases'] ?? 0;
 
@@ -86,7 +85,7 @@ class CheckDeceasedPatients extends Command
             }
             if ($counts[DeceasedPatientChecker::NO_DEATH_FIELD] >= 5 && $counts[DeceasedPatientChecker::ALIVE] === 0 && $counts[DeceasedPatientChecker::DECEASED] === 0) {
                 $this->newLine();
-                $this->error('The WSSSI response has no fechaFallecimiento field: the proxy must return it. Stopping.');
+                $this->error('The API Personas response has no fechaDefuncion field. Stopping.');
 
                 return self::FAILURE;
             }
@@ -110,20 +109,20 @@ class CheckDeceasedPatients extends Command
         return self::SUCCESS;
     }
 
-    private function checkSingleRun(FonasaService $fonasa, DeceasedPatientChecker $checker, string $run): int
+    private function checkSingleRun(ApiPersonasService $personas, DeceasedPatientChecker $checker, string $run): int
     {
         [$number, $dv] = array_pad(explode('-', str_replace(['.', ' '], '', $run)), 2, null);
-        $beneficiary = $fonasa->find($number, $dv);
-        $this->line(json_encode($beneficiary, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        $person = $personas->find($number, $dv);
+        $this->line(json_encode($person, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
 
-        if (isset($beneficiary['error'])) {
+        if (isset($person['error'])) {
             return self::FAILURE;
         }
-        if (! FonasaService::hasDeathDateField($beneficiary)) {
-            $this->warn('The response has no fechaFallecimiento field.');
+        if (! ApiPersonasService::hasDeathDateField($person)) {
+            $this->warn('The response has no fechaDefuncion field.');
         }
 
-        $date = FonasaService::deathDate($beneficiary);
+        $date = ApiPersonasService::deathDate($person);
         $this->info($date ? "Fallecido: {$date}" : 'Sin fecha de defunción.');
 
         if ($date && ! $this->option('dry-run')) {
@@ -136,21 +135,21 @@ class CheckDeceasedPatients extends Command
         return self::SUCCESS;
     }
 
-    private function dryCheck(FonasaService $fonasa, User $user): array
+    private function dryCheck(ApiPersonasService $personas, User $user): array
     {
         $identifier = $user->identifiers()->where('cod_con_identifier_type_id', 1)->first();
         if (! $identifier) {
             return ['result' => DeceasedPatientChecker::ERROR];
         }
-        $beneficiary = $fonasa->find($identifier->value, $identifier->dv);
-        if (isset($beneficiary['error'])) {
+        $person = $personas->find($identifier->value, $identifier->dv);
+        if (isset($person['error'])) {
             return ['result' => DeceasedPatientChecker::ERROR];
         }
-        $date = FonasaService::deathDate($beneficiary);
+        $date = ApiPersonasService::deathDate($person);
         if ($date) {
             return ['result' => DeceasedPatientChecker::DECEASED, 'date' => $date, 'cases' => 0];
         }
 
-        return ['result' => FonasaService::hasDeathDateField($beneficiary) ? DeceasedPatientChecker::ALIVE : DeceasedPatientChecker::NO_DEATH_FIELD];
+        return ['result' => ApiPersonasService::hasDeathDateField($person) ? DeceasedPatientChecker::ALIVE : DeceasedPatientChecker::NO_DEATH_FIELD];
     }
 }
