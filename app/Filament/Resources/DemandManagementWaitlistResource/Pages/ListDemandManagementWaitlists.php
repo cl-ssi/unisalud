@@ -21,9 +21,10 @@ class ListDemandManagementWaitlists extends ListRecords
 
     protected function getHeaderWidgets(): array
     {
-        return [
-            DemandManagementWaitlistResource\Widgets\DemandManagementImportProgress::class,
-        ];
+        // Re-evaluated on every render, so the Import action's own request mounts it.
+        $progress = DemandManagementWaitlistResource\Widgets\DemandManagementImportProgress::class;
+
+        return $progress::hasImportsToShow() ? [$progress] : [];
     }
 
     public function getSubNavigation(): array

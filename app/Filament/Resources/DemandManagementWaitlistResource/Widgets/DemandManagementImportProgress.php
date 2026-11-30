@@ -29,6 +29,20 @@ class DemandManagementImportProgress extends Widget
 
     public function getImports()
     {
+        return static::importsQuery()->latest()->limit(3)->get();
+    }
+
+    /**
+     * The page only mounts this widget while there is an upload to show: an empty
+     * widget still takes a row (and its gap) above the table.
+     */
+    public static function hasImportsToShow(): bool
+    {
+        return static::importsQuery()->exists();
+    }
+
+    private static function importsQuery()
+    {
         return Import::query()
             ->where('importer', DemandManagementWaitlistImporter::class)
             ->where('user_id', auth()->id())
@@ -36,9 +50,6 @@ class DemandManagementImportProgress extends Widget
                 ->whereNull('completed_at')
                 ->orWhere('completed_at', '>=', now()->subMinutes(self::SHOW_FINISHED_FOR_MINUTES)))
             // An upload whose jobs were lost would otherwise stay on screen forever.
-            ->where('created_at', '>=', now()->subDay())
-            ->latest()
-            ->limit(3)
-            ->get();
+            ->where('created_at', '>=', now()->subDay());
     }
 }
