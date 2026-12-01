@@ -505,6 +505,32 @@ class DemandManagementWaitlistResource extends Resource
                     ->chunkSize(200)
                     ->visible(fn() => ! auth()->user()->hasRole(self::MUNICIPALITY_ROLE))
                     ->after(fn($livewire) => $livewire->dispatch('demand-management-import-started')),
+                // Checks every patient of the open cases against MINSAL API Personas in
+                // queued chunks; the DeceasedCheckProgress widget above the table shows the bar.
+                Tables\Actions\Action::make('checkDeceased')
+                    ->label('Verificar defunciones')
+                    ->icon('heroicon-o-identification')
+                    ->color('gray')
+                    ->visible(fn () => \App\Services\ApiPersonasService::isConfigured()
+                        && ! auth()->user()->hasRole(self::MUNICIPALITY_ROLE)
+                        && auth()->user()->can('DemandManagementWaitlist: Edit'))
+                    ->disabled(fn () => \App\Services\DeceasedCheckRun::isRunning())
+                    ->tooltip(fn () => \App\Services\DeceasedCheckRun::isRunning() ? 'Ya hay una verificación en curso' : null)
+                    ->requiresConfirmation()
+                    ->modalHeading('Verificar defunciones')
+                    ->modalDescription(fn () => 'Se consultará a la API Personas de MINSAL la fecha de defunción de los '
+                        . number_format(\App\Services\DeceasedCheckRun::patientsQuery()->count(), 0, ',', '.')
+                        . ' pacientes con casos abiertos. A los fallecidos se les guarda la fecha y sus casos quedan como Fallecido. Corre en segundo plano: puedes cerrar la página.')
+                    ->modalSubmitActionLabel('Verificar')
+                    ->action(function ($livewire) {
+                        if (\App\Services\DeceasedCheckRun::isRunning()) {
+                            Notification::make()->warning()->title('Ya hay una verificación en curso')->send();
+
+                            return;
+                        }
+                        \App\Services\DeceasedCheckRun::start(auth()->id());
+                        $livewire->dispatch('deceased-check-started');
+                    }),
                 Tables\Actions\Action::make('export')
                     ->label('Exportar')
                     ->icon('heroicon-o-arrow-up-tray')
@@ -674,29 +700,6 @@ class DemandManagementWaitlistResource extends Resource
             ->actions([
                 Tables\Actions\EditAction::make(),
                 Tables\Actions\ViewAction::make(),
-                Tables\Actions\Action::make('checkDeceased')
-                    ->label('Verificar defunción')
-                    ->icon('heroicon-o-identification')
-                    ->color('gray')
-                    ->visible(fn ($record) => \App\Services\ApiPersonasService::isConfigured()
-                        && $record->status !== 'fallecido'
-                        && static::canEdit($record))
-                    ->requiresConfirmation()
-                    ->modalDescription('Consulta a la API Personas de MINSAL si el paciente tiene fecha de defunción. Si la tiene, se guarda en el paciente y sus casos quedan como Fallecido.')
-                    ->action(function ($record) {
-                        $result = $record->user
-                            ? (new \App\Services\DeceasedPatientChecker())->check($record->user)
-                            : ['result' => 'error', 'error' => 'Caso sin paciente'];
-
-                        $notification = match ($result['result']) {
-                            'deceased' => Notification::make()->warning()->title('Paciente fallecido según API Personas MINSAL')
-                                ->body('Fecha de defunción ' . \Illuminate\Support\Carbon::parse($result['date'])->format('d-m-Y') . '. ' . $result['cases'] . ' caso(s) marcados como Fallecido.'),
-                            'alive' => Notification::make()->success()->title('API Personas no registra fecha de defunción'),
-                            'no_death_field' => Notification::make()->danger()->title('La respuesta de API Personas no incluye la fecha de defunción'),
-                            default => Notification::make()->danger()->title('No se pudo consultar API Personas')->body($result['error'] ?? null),
-                        };
-                        $notification->send();
-                    }),
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([]),
