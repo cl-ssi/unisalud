@@ -51,7 +51,7 @@ class ApiPersonasService
         } catch (\Throwable $e) {
             Log::warning('API Personas lookup failed', ['run' => $run, 'error' => $e->getMessage()]);
 
-            return ['error' => 'No se pudo conectar a API Personas'];
+            return ['error' => 'No se pudo conectar a API Personas', 'transient' => true];
         }
 
         $data = $response->json();
@@ -67,7 +67,8 @@ class ApiPersonasService
                 : '';
 
             return ['error' => 'Respuesta inválida de API Personas (HTTP ' . $response->status() . ')'
-                . ($detail !== '' ? ': ' . mb_substr((string) $detail, 0, 300) : '')];
+                . ($detail !== '' ? ': ' . mb_substr((string) $detail, 0, 300) : ''),
+                'transient' => $response->serverError() || $response->status() === 429];
         }
 
         // Rejections come as HTTP 200 with estado.codigo "NOK" and the reason in observaciones.
@@ -75,10 +76,26 @@ class ApiPersonasService
             $reasons = collect(is_array($answer['observaciones'] ?? null) ? $answer['observaciones'] : [])
                 ->pluck('descripcion')->filter()->implode('; ');
 
-            return ['error' => $reasons ?: (string) ($answer['error'] ?? $answer['estado']['descripcion'] ?? 'Persona no encontrada')];
+            $error = $reasons ?: (string) ($answer['error'] ?? $answer['estado']['descripcion'] ?? 'Persona no encontrada');
+
+            return ['error' => $error, 'transient' => self::looksTransient($error)];
         }
 
         return $answer['resultado'];
+    }
+
+    /**
+     * Whether a failed lookup is worth trying again later: connection problems,
+     * 5xx/429, or a NOK such as "Intermitencia con SRCEI ..., volver a intentar más tarde".
+     */
+    public static function isTransientError(array $result): bool
+    {
+        return isset($result['error']) && ! empty($result['transient']);
+    }
+
+    private static function looksTransient(string $message): bool
+    {
+        return (bool) preg_match('/intermitencia|intentar m[aá]s tarde|intente m[aá]s tarde|no disponible|timeout|tiempo de espera/iu', $message);
     }
 
     /** Whether the answer carries the fechaDefuncion field at all (filled or not). */

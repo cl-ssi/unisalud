@@ -13,15 +13,20 @@
                 $percent = $total > 0 ? (int) floor($checked * 100 / $total) : 100;
                 $fmt = fn ($n) => number_format((int) $n, 0, ',', '.');
 
+                $pass = (int) ($run['pass'] ?? 1);
+                $pending = count($run['pending_ids'] ?? []);
+
                 $eta = null;
-                if ($running && $checked > 0) {
+                if ($running && $checked > 0 && $pass === 1) {
                     $elapsed = max(now()->diffInSeconds(\Illuminate\Support\Carbon::parse($run['started_at']), true), 1);
                     $seconds = (int) round(($total - $checked) * $elapsed / $checked);
                     $eta = $seconds >= 60 ? 'quedan ~' . ceil($seconds / 60) . ' min' : 'queda menos de 1 min';
                 }
 
                 $title = match ($run['status']) {
-                    'running' => 'Verificando defunciones (API Personas MINSAL)',
+                    'running' => $pass > 1
+                        ? 'Reintentando consultas con error (pasada ' . $pass . ', quedan ' . number_format($pending, 0, ',', '.') . ')'
+                        : 'Verificando defunciones (API Personas MINSAL)',
                     'stopped' => 'Verificación de defunciones detenida',
                     default => 'Verificación de defunciones finalizada',
                 };

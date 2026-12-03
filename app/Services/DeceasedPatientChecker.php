@@ -19,12 +19,14 @@ class DeceasedPatientChecker
     public const NO_DEATH_FIELD = 'no_death_field';
     public const ERROR = 'error';
 
+    private const RETRY_PAUSE_MS = 1500;
+
     public function __construct(protected ApiPersonasService $personas = new ApiPersonasService())
     {
     }
 
     /**
-     * @return array{result: string, date?: string, cases?: int, error?: string}
+     * @return array{result: string, date?: string, cases?: int, error?: string, transient?: bool}
      */
     public function check(User $user, ?int $byUserId = null): array
     {
@@ -34,8 +36,13 @@ class DeceasedPatientChecker
         }
 
         $person = $this->personas->find($identifier->value, $identifier->dv);
+        if (ApiPersonasService::isTransientError($person)) {
+            // SRCEI behind API Personas is intermittent: one more try after a short pause.
+            usleep(self::RETRY_PAUSE_MS * 1000);
+            $person = $this->personas->find($identifier->value, $identifier->dv);
+        }
         if (isset($person['error'])) {
-            return ['result' => self::ERROR, 'error' => $person['error']];
+            return ['result' => self::ERROR, 'error' => $person['error'], 'transient' => ApiPersonasService::isTransientError($person)];
         }
 
         $date = ApiPersonasService::deathDate($person);

@@ -32,7 +32,10 @@ class CheckDeceasedPatientsChunkJob implements ShouldQueue
         $more = DeceasedCheckRun::processChunk($this->token, $sync ? 5 : null);
 
         if ($more && ! $sync) {
-            self::dispatch($this->token);
+            // Before a retry pass the run pauses: wait it out instead of spinning.
+            $resumeAt = DeceasedCheckRun::state()['resume_at'] ?? null;
+            $delay = $resumeAt ? max(0, (int) ceil(now()->diffInSeconds($resumeAt, false))) : 0;
+            self::dispatch($this->token)->delay($delay);
         }
     }
 }

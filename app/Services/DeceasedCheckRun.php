@@ -28,6 +28,15 @@ class DeceasedCheckRun
     /** With no progress for this long the run is considered stalled and the page resumes it. */
     public const STALLED_AFTER_SECONDS = 90;
 
+    /**
+     * Patients that failed with a temporary error (SRCEI intermittency) are
+     * checked again at the end of the run, in up to this many extra passes,
+     * each after a pause; also a short pause between API calls.
+     */
+    public const RETRY_PASSES = 2;
+    public const RETRY_DELAY_SECONDS = 30;
+    private const CALL_PAUSE_MS = 200;
+
     /** A finished or stopped run stays on screen this long. */
     private const KEEP_FOR_SECONDS = 6 * 3600;
 
@@ -64,6 +73,10 @@ class DeceasedCheckRun
             'cases' => 0,
             'errors' => 0,
             'last_error' => null,
+            'pass' => 1,
+            'retry_ids' => [],
+            'pending_ids' => [],
+            'resume_at' => null,
             'started_by' => $byUserId,
             'started_at' => now()->toIso8601String(),
             'updated_at' => now()->toIso8601String(),
@@ -153,14 +166,38 @@ class DeceasedCheckRun
                 return false;
             }
 
-            $users = self::patientsQuery()
-                ->where('id', '>', $state['after_id'])
-                ->orderBy('id')
-                ->limit(self::CHUNK_SIZE)
-                ->get();
+            $state += ['pass' => 1, 'retry_ids' => [], 'pending_ids' => [], 'resume_at' => null];
+            if ($state['resume_at'] && now()->lt($state['resume_at'])) {
+                return true; // Pausing before a retry pass.
+            }
+
+            $retrying = $state['pass'] > 1;
+            if ($retrying) {
+                $ids = array_slice($state['pending_ids'], 0, self::CHUNK_SIZE);
+                $users = User::query()->whereIn('id', $ids)->whereNull('deceased_datetime')->orderBy('id')->get();
+                // Patients that left the list meanwhile (marked deceased elsewhere) drop out.
+                $state['pending_ids'] = array_values(array_diff($state['pending_ids'], array_diff($ids, $users->pluck('id')->all())));
+            } else {
+                $users = self::patientsQuery()
+                    ->where('id', '>', $state['after_id'])
+                    ->orderBy('id')
+                    ->limit(self::CHUNK_SIZE)
+                    ->get();
+            }
 
             if ($users->isEmpty()) {
-                self::put(array_merge($state, ['status' => 'finished', 'finished_at' => now()->toIso8601String(), 'updated_at' => now()->toIso8601String()]));
+                if ($state['retry_ids'] && $state['pass'] <= self::RETRY_PASSES) {
+                    self::put(array_merge($state, [
+                        'pass' => $state['pass'] + 1,
+                        'pending_ids' => $state['retry_ids'],
+                        'retry_ids' => [],
+                        'resume_at' => now()->addSeconds(self::RETRY_DELAY_SECONDS)->toIso8601String(),
+                        'updated_at' => now()->toIso8601String(),
+                    ]));
+
+                    return true;
+                }
+                self::put(array_merge($state, ['status' => 'finished', 'pending_ids' => [], 'resume_at' => null, 'finished_at' => now()->toIso8601String(), 'updated_at' => now()->toIso8601String()]));
 
                 return false;
             }
@@ -170,17 +207,28 @@ class DeceasedCheckRun
 
             foreach ($users as $user) {
                 $result = $checker->check($user, $state['started_by']);
-                $state['checked']++;
-                $state['after_id'] = $user->id;
+                if ($retrying) {
+                    $state['pending_ids'] = array_values(array_diff($state['pending_ids'], [$user->id]));
+                    if ($result['result'] !== DeceasedPatientChecker::ERROR) {
+                        $state['errors'] = max(0, $state['errors'] - 1); // Counted as error in an earlier pass.
+                    }
+                } else {
+                    $state['checked']++;
+                    $state['after_id'] = $user->id;
+                }
                 match ($result['result']) {
                     DeceasedPatientChecker::DECEASED => $state['deceased']++,
                     DeceasedPatientChecker::ALIVE => $state['alive']++,
-                    default => $state['errors']++,
+                    default => $retrying ? null : $state['errors']++,
                 };
+                if (! empty($result['transient'])) {
+                    $state['retry_ids'][] = $user->id;
+                }
                 $state['cases'] += $result['cases'] ?? 0;
                 if (isset($result['error'])) {
                     $state['last_error'] = $result['error'];
                 }
+                $state['resume_at'] = null;
                 $state['updated_at'] = now()->toIso8601String();
 
                 // Stopped from the page meanwhile: keep what was done, go no further.
@@ -194,6 +242,7 @@ class DeceasedCheckRun
                 if (microtime(true) >= $deadline) {
                     break;
                 }
+                usleep(self::CALL_PAUSE_MS * 1000);
             }
 
             return true;
