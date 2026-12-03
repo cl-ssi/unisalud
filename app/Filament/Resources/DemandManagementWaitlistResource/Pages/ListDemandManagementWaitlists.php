@@ -6,11 +6,17 @@ use App\Filament\Resources\DemandManagementWaitlistResource;
 use Filament\Actions;
 use Filament\Resources\Components\Tab;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Support\Enums\MaxWidth;
 use Illuminate\Database\Eloquent\Builder;
 
 class ListDemandManagementWaitlists extends ListRecords
 {
     protected static string $resource = DemandManagementWaitlistResource::class;
+
+    public function getMaxContentWidth(): MaxWidth|string|null
+    {
+        return MaxWidth::Full;
+    }
 
     protected function getHeaderActions(): array
     {
