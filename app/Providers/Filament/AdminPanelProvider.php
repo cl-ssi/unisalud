@@ -61,6 +61,9 @@ class AdminPanelProvider extends PanelProvider
                 NavigationGroup::make()
                     ->label('Ingreso LEQ')
                     ->collapsed(),
+                NavigationGroup::make()
+                    ->label('API Personas')
+                    ->collapsed(),
             ])
             ->pages([
                 Pages\Dashboard::class,

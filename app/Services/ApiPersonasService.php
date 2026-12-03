@@ -17,6 +17,9 @@ class ApiPersonasService
 {
     private const CACHE_KEY = 'api_personas.token';
 
+    /** The full decoded body of the last find() call, for screens that show everything. */
+    public ?array $lastResponse = null;
+
     public static function isConfigured(): bool
     {
         return filled(config('services.api_personas.url'))
@@ -34,6 +37,7 @@ class ApiPersonasService
         $run = (int) preg_replace('/\D/', '', (string) $run);
         $dv = strtoupper(trim((string) $dv)) ?: FonasaService::dv($run);
 
+        $this->lastResponse = null;
         if ($run <= 0 || $dv !== FonasaService::dv($run)) {
             return ['error' => 'Run inválido'];
         }
@@ -55,6 +59,7 @@ class ApiPersonasService
         }
 
         $data = $response->json();
+        $this->lastResponse = is_array($data) ? $data : null;
         $answer = is_array($data) ? ($data['respuesta'] ?? null) : null;
         if (! $response->successful() || ! is_array($answer)) {
             Log::warning('API Personas lookup rejected', [
