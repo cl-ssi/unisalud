@@ -514,15 +514,13 @@ class DemandManagementWaitlistResource extends Resource
                     ->visible(fn () => \App\Services\ApiPersonasService::isConfigured()
                         && ! auth()->user()->hasRole(self::MUNICIPALITY_ROLE)
                         && auth()->user()->can('DemandManagementWaitlist: Edit'))
-                    ->disabled(fn () => \App\Services\DeceasedCheckRun::isRunning() || \App\Services\ApiPersonasService::remaining() === 0)
-                    ->tooltip(fn () => \App\Services\DeceasedCheckRun::isRunning() ? 'Ya hay una verificación en curso' : (\App\Services\ApiPersonasService::remaining() === 0 ? 'Se alcanzó el límite mensual de consultas a API Personas' : null))
+                    ->disabled(fn () => \App\Services\DeceasedCheckRun::isRunning())
+                    ->tooltip(fn () => \App\Services\DeceasedCheckRun::isRunning() ? 'Ya hay una verificación en curso' : null)
                     ->requiresConfirmation()
                     ->modalHeading('Verificar defunciones')
                     ->modalDescription(fn () => 'Se consultará a la API Personas de MINSAL la fecha de defunción de los '
                         . number_format(\App\Services\DeceasedCheckRun::patientsQuery()->count(), 0, ',', '.')
-                        . ' pacientes con casos abiertos (una consulta por paciente; las respuestas de las últimas '
-                        . (int) config('services.api_personas.cache_hours', 24) . ' h se reutilizan). A los fallecidos se les guarda la fecha y sus casos quedan como Fallecido. Corre en segundo plano: puedes cerrar la página. '
-                        . \App\Services\ApiPersonasService::usageText() . '.')
+                        . ' pacientes con casos abiertos. A los fallecidos se les guarda la fecha y sus casos quedan como Fallecido. Corre en segundo plano: puedes cerrar la página.')
                     ->modalSubmitActionLabel('Verificar')
                     ->action(function ($livewire) {
                         if (\App\Services\DeceasedCheckRun::isRunning()) {
@@ -531,34 +529,6 @@ class DemandManagementWaitlistResource extends Resource
                             return;
                         }
                         \App\Services\DeceasedCheckRun::start(auth()->id());
-                        $livewire->dispatch('deceased-check-started');
-                    }),
-                // Read-only: compares the API Personas death date of patients with closed
-                // cases with the recorded one; the widget offers the Excel at the end.
-                Tables\Actions\Action::make('compareDeathDates')
-                    ->label('Comparar defunciones (cerrados)')
-                    ->icon('heroicon-o-scale')
-                    ->color('gray')
-                    ->visible(fn () => \App\Services\ApiPersonasService::isConfigured()
-                        && ! auth()->user()->hasRole(self::MUNICIPALITY_ROLE)
-                        && auth()->user()->can('DemandManagementWaitlist: Edit'))
-                    ->disabled(fn () => \App\Services\DeceasedCheckRun::isRunning() || \App\Services\ApiPersonasService::remaining() === 0)
-                    ->tooltip(fn () => \App\Services\DeceasedCheckRun::isRunning() ? 'Ya hay una verificación en curso' : (\App\Services\ApiPersonasService::remaining() === 0 ? 'Se alcanzó el límite mensual de consultas a API Personas' : null))
-                    ->requiresConfirmation()
-                    ->modalHeading('Comparar defunciones de casos cerrados')
-                    ->modalDescription(fn () => 'Se consultará a la API Personas de MINSAL la fecha de defunción de los '
-                        . number_format(\App\Services\DeathDateComparer::patientsQuery()->count(), 0, ',', '.')
-                        . ' pacientes con casos cerrados (una consulta por paciente; las respuestas de las últimas '
-                        . (int) config('services.api_personas.cache_hours', 24) . ' h se reutilizan) y se comparará con la F_SALIDA de los egresos por fallecimiento (C_SALIDA 9) y la fecha de defunción del paciente. No se modifica nada: al terminar podrás descargar un Excel con las diferencias. Corre en segundo plano. '
-                        . \App\Services\ApiPersonasService::usageText() . '.')
-                    ->modalSubmitActionLabel('Comparar')
-                    ->action(function ($livewire) {
-                        if (\App\Services\DeceasedCheckRun::isRunning()) {
-                            Notification::make()->warning()->title('Ya hay una verificación en curso')->send();
-
-                            return;
-                        }
-                        \App\Services\DeceasedCheckRun::start(auth()->id(), \App\Services\DeceasedCheckRun::MODE_COMPARE);
                         $livewire->dispatch('deceased-check-started');
                     }),
                 Tables\Actions\Action::make('export')
