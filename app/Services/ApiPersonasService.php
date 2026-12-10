@@ -15,7 +15,7 @@ use RuntimeException;
  */
 class ApiPersonasService
 {
-    private const CACHE_KEY = 'api_personas.token';
+    public const CACHE_KEY = 'api_personas.token';
 
     /** The full decoded body of the last find() call, for screens that show everything. */
     public ?array $lastResponse = null;

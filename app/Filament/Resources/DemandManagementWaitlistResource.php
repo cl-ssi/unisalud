@@ -281,6 +281,8 @@ class DemandManagementWaitlistResource extends Resource
                             }
                         },
                     ]),
+                Forms\Components\Toggle::make('is_oncologic')
+                    ->label('Oncológico'),
 
                 Forms\Components\TextInput::make('full_address')
                     ->label('Dirección Completa')
@@ -571,9 +573,10 @@ class DemandManagementWaitlistResource extends Resource
                         return ucfirst($state);
                     })
                     ->sortable(),
-                Tables\Columns\IconColumn::make('ges')
-                    ->label('GES')
-                    ->boolean()
+                // Checkable from the list by users who can edit cases.
+                Tables\Columns\CheckboxColumn::make('is_oncologic')
+                    ->label('Oncológico')
+                    ->disabled(fn () => ! auth()->user()->can('DemandManagementWaitlist: Edit'))
                     ->sortable(),
                 Tables\Columns\TextColumn::make('cie10.code')
                     ->label('CIE-10')
@@ -640,11 +643,11 @@ class DemandManagementWaitlistResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                Tables\Filters\TernaryFilter::make('ges')
-                    ->label('GES')
+                Tables\Filters\TernaryFilter::make('is_oncologic')
+                    ->label('Oncológico')
                     ->placeholder('Todos')
-                    ->trueLabel('GES')
-                    ->falseLabel('No GES'),
+                    ->trueLabel('Oncológico')
+                    ->falseLabel('No oncológico'),
                 Tables\Filters\SelectFilter::make('ges_problem')
                     ->label('Problema de salud GES')
                     ->options(fn () => GesHealthProblem::orderBy('id')->get()->mapWithKeys(fn ($p) => [$p->id => $p->label()]))
@@ -702,10 +705,110 @@ class DemandManagementWaitlistResource extends Resource
             ->actions([
                 Tables\Actions\EditAction::make(),
                 Tables\Actions\ViewAction::make(),
+                self::configureDemographicsAction(Tables\Actions\Action::make('checkDemographics'))
+                    ->iconButton()
+                    ->tooltip('Comprobar datos demográficos'),
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([]),
             ]);
+    }
+
+    /**
+     * "Comprobar datos demográficos": looks the patient up in MINSAL's API
+     * Contactabilidad and lets the user pick which address, phones and email
+     * to save. $action is a table row action or a page header action.
+     */
+    public static function configureDemographicsAction(Tables\Actions\Action|\Filament\Actions\Action $action): Tables\Actions\Action|\Filament\Actions\Action
+    {
+        $updater = fn () => new \App\Services\DemographicDataUpdater();
+        $keep = \App\Services\DemographicDataUpdater::KEEP;
+
+        return $action
+            ->label('Comprobar datos demográficos')
+            ->icon('heroicon-o-identification')
+            ->color('gray')
+            ->visible(fn () => \App\Services\ApiContactabilidadService::isConfigured()
+                && auth()->user()->can('DemandManagementWaitlist: Edit'))
+            ->modalHeading(fn (DemandManagementWaitlist $record) => 'Datos demográficos de ' . ($record->user?->text ?? 'paciente'))
+            ->modalDescription('Direcciones y contactos que la API Contactabilidad de MINSAL tiene registrados en distintas fuentes, del más reciente al más antiguo. Elige qué guardar; lo demás no se modifica.')
+            ->modalWidth('3xl')
+            ->modalSubmitActionLabel('Guardar seleccionados')
+            ->form(function (DemandManagementWaitlist $record) use ($updater, $keep) {
+                $lookup = $updater()->lookup($record->user);
+                if (isset($lookup['error'])) {
+                    return [
+                        Forms\Components\Placeholder::make('error')
+                            ->label('No se pudo obtener los datos')
+                            ->content($lookup['error']),
+                    ];
+                }
+
+                $user = $record->user;
+                $current = fn (?string $value) => 'Actual: ' . ($value ?: '(sin dato)');
+                $radio = function (string $name, string $label, ?string $currentValue, array $options, array $descriptions) use ($keep, $current) {
+                    if (! $options) {
+                        return Forms\Components\Placeholder::make($name)
+                            ->label($label)
+                            ->content($current($currentValue) . ' · La API no tiene datos.');
+                    }
+                    foreach ($options as $key => $text) {
+                        if ($currentValue !== null && mb_strtolower(trim($text)) === mb_strtolower(trim($currentValue))) {
+                            $descriptions[$key] = trim(($descriptions[$key] ?? '') . ' · Igual al actual', ' ·');
+                        }
+                    }
+
+                    return Forms\Components\Radio::make($name)
+                        ->label($label)
+                        ->helperText($current($currentValue))
+                        ->options([$keep => 'Mantener el actual'] + $options)
+                        ->descriptions($descriptions)
+                        ->default($keep)
+                        ->required();
+                };
+
+                $fields = [
+                    $radio(
+                        'address',
+                        'Dirección',
+                        \App\Services\DemographicDataUpdater::currentAddress($user),
+                        \App\Services\DemographicDataUpdater::addressOptions($lookup),
+                        \App\Services\DemographicDataUpdater::addressDescriptions($lookup),
+                    ),
+                ];
+                foreach (\App\Services\DemographicDataUpdater::CONTACT_FIELDS as $field => [, , , $label]) {
+                    $choices = \App\Services\DemographicDataUpdater::contactOptions($lookup, $field);
+                    $fields[] = $radio(
+                        $field,
+                        $label,
+                        \App\Services\DemographicDataUpdater::currentContact($user, $field),
+                        $choices['options'],
+                        $choices['descriptions'],
+                    );
+                }
+
+                return $fields;
+            })
+            ->action(function (DemandManagementWaitlist $record, array $data) use ($updater) {
+                $lookup = $updater()->lookup($record->user);
+                if (isset($lookup['error'])) {
+                    Notification::make()->danger()->title('No se pudo obtener los datos')->body($lookup['error'])->send();
+
+                    return;
+                }
+
+                $changes = $updater()->apply($record, $lookup, $data);
+                if (! $changes) {
+                    Notification::make()->info()->title('No se modificó ningún dato')->send();
+
+                    return;
+                }
+
+                Notification::make()->success()
+                    ->title('Datos demográficos actualizados')
+                    ->body(implode('<br>', array_map('e', $changes)))
+                    ->send();
+            });
     }
 
     /**

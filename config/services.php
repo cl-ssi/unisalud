@@ -64,4 +64,14 @@ return [
         'timeout' => env('API_PERSONAS_TIMEOUT', 15),
     ],
 
+    // MINSAL API Contactabilidad de Personas. Empty URL: API Personas' gateway
+    // host. Empty key/secret: API Personas' token.
+    'api_contactabilidad' => [
+        'url' => env('API_CONTACTABILIDAD_URL'),
+        'token_url' => env('API_CONTACTABILIDAD_TOKEN_URL'),
+        'key' => env('API_CONTACTABILIDAD_KEY'),
+        'secret' => env('API_CONTACTABILIDAD_SECRET'),
+        'timeout' => env('API_CONTACTABILIDAD_TIMEOUT', 15),
+    ],
+
 ];

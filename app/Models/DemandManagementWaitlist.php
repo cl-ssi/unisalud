@@ -182,6 +182,7 @@ class DemandManagementWaitlist extends Model
         'waitlist_entry_type_id',           // TIPO_PREST
         'status',
         'ges',                              // GES
+        'is_oncologic',                     // Oncológico (manual)
         'local_id',                        // ID_LOCAL
         'result',                            // RESULTADO
         'waitlistAge',                      // EDAD
@@ -207,6 +208,7 @@ class DemandManagementWaitlist extends Model
         'exit_date'         => 'date',
         'appointment_date'  => 'date',
         'ges'               => 'boolean',
+        'is_oncologic'      => 'boolean',
     ];
 
 
