@@ -281,8 +281,12 @@ class DemandManagementWaitlistResource extends Resource
                             }
                         },
                     ]),
-                Forms\Components\Toggle::make('is_oncologic')
-                    ->label('Oncológico'),
+                Forms\Components\Radio::make('is_oncologic')
+                    ->label('Oncológico')
+                    ->boolean('Sí', 'No')
+                    ->inline()
+                    ->default(false)
+                    ->required(),
 
                 Forms\Components\TextInput::make('full_address')
                     ->label('Dirección Completa')
@@ -573,9 +577,12 @@ class DemandManagementWaitlistResource extends Resource
                         return ucfirst($state);
                     })
                     ->sortable(),
-                // Checkable from the list by users who can edit cases.
-                Tables\Columns\CheckboxColumn::make('is_oncologic')
+                // Sí/No, editable from the list by users who can edit cases.
+                Tables\Columns\SelectColumn::make('is_oncologic')
                     ->label('Oncológico')
+                    ->options(['1' => 'Sí', '0' => 'No'])
+                    ->state(fn (DemandManagementWaitlist $record) => $record->is_oncologic ? '1' : '0')
+                    ->selectablePlaceholder(false)
                     ->disabled(fn () => ! auth()->user()->can('DemandManagementWaitlist: Edit'))
                     ->sortable(),
                 Tables\Columns\TextColumn::make('cie10.code')
