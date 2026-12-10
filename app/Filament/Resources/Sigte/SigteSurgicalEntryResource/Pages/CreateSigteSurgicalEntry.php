@@ -17,6 +17,7 @@ use App\Models\SigteSurgicalProcedureCode;
 use App\Models\SigteSurgicalWaitlist;
 use App\Models\User;
 use App\Models\WaitlistEntryType;
+use App\Services\ApiPersonasService;
 use Carbon\Carbon;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -55,6 +56,9 @@ class CreateSigteSurgicalEntry extends CreateRecord
     /** RUN is in neither upload from "Base de Datos SIGTE" (LE CNE / LE Quirúrgica). */
     public bool $notInUploads = false;
 
+    /** Death date (Y-m-d) from the patient's record or MINSAL API Personas; blocks the entry. */
+    public ?string $deceasedDate = null;
+
     public ?User $foundUser = null;
 
     public ?SigteSurgicalWaitlist $existingEntry = null;
@@ -66,7 +70,7 @@ class CreateSigteSurgicalEntry extends CreateRecord
 
     public function create(bool $another = false): void
     {
-        if (! $this->searched || $this->alreadyExists) {
+        if (! $this->searched || $this->alreadyExists || $this->deceasedDate) {
             return;
         }
 
@@ -97,9 +101,10 @@ class CreateSigteSurgicalEntry extends CreateRecord
         $this->alreadyExists = (bool) $this->existingEntry;
         $this->leqxDuplicate = SigteBaseDeDatos::isRunInLeqxList($rut);
         $this->notInUploads = ! $this->leqxDuplicate && ! SigteBaseDeDatos::isRunInLecneList($rut);
+        $this->deceasedDate = $this->findDeathDate($rut);
         $this->searched = true;
 
-        if ($this->alreadyExists) {
+        if ($this->alreadyExists || $this->deceasedDate) {
             return;
         }
 
@@ -160,6 +165,45 @@ class CreateSigteSurgicalEntry extends CreateRecord
         $fillData['region_id'] ??= self::REGION_TARAPACA;
 
         $this->form->fill($fillData);
+    }
+
+    /**
+     * The patient's death date (Y-m-d), or null: first the one already on
+     * file, otherwise MINSAL API Personas. A death date found there is saved
+     * on the patient. When the API can't answer the entry is not blocked;
+     * the user is told the check could not be made.
+     */
+    private function findDeathDate(string $rut): ?string
+    {
+        if (filled($this->foundUser?->deceased_datetime)) {
+            return Carbon::parse($this->foundUser->deceased_datetime)->format('Y-m-d');
+        }
+
+        if (! ApiPersonasService::isConfigured()) {
+            return null;
+        }
+
+        $person = (new ApiPersonasService())->find($rut);
+
+        if (isset($person['error'])) {
+            // A RUN with a wrong DV never reaches here (DV is computed), so
+            // this is an API problem or a person unknown to the Registro Civil.
+            Notification::make()
+                ->title('No se pudo verificar defunción en API Personas')
+                ->body($person['error'])
+                ->warning()
+                ->send();
+
+            return null;
+        }
+
+        $date = ApiPersonasService::deathDate($person);
+
+        if ($date && $this->foundUser) {
+            $this->foundUser->forceFill(['deceased_datetime' => $date])->save();
+        }
+
+        return $date;
     }
 
     private function leqxFillData(array $row): array
@@ -316,6 +360,16 @@ class CreateSigteSurgicalEntry extends CreateRecord
                     ->columnSpanFull()
                     ->visible(fn ($livewire) => $livewire->searched && $livewire->alreadyExists),
 
+                Forms\Components\Placeholder::make('deceased_alert')
+                    ->label('')
+                    ->content(fn ($livewire) => new HtmlString(
+                        '⚠ Este paciente figura como <strong>fallecido</strong>'
+                        . ' (fecha de defunción: ' . e(Carbon::parse($livewire->deceasedDate)->format('d-m-Y')) . ', según API Personas MINSAL).<br>'
+                        . 'No se puede ingresar a la Lista de Espera Quirúrgica.'
+                    ))
+                    ->columnSpanFull()
+                    ->visible(fn ($livewire) => $livewire->searched && $livewire->deceasedDate),
+
                 Forms\Components\Placeholder::make('run_not_found_alert')
                     ->label('')
                     ->content(fn (Forms\Get $get) => new HtmlString(
@@ -325,7 +379,8 @@ class CreateSigteSurgicalEntry extends CreateRecord
                     ->columnSpanFull()
                     ->visible(fn ($livewire) => $livewire->searched
                         && $livewire->notInUploads
-                        && ! $livewire->alreadyExists),
+                        && ! $livewire->alreadyExists
+                        && ! $livewire->deceasedDate),
 
                 Forms\Components\Placeholder::make('leqx_duplicate_alert')
                     ->label('')
@@ -339,7 +394,7 @@ class CreateSigteSurgicalEntry extends CreateRecord
                         );
                     })
                     ->columnSpanFull()
-                    ->visible(fn ($livewire) => $livewire->searched && $livewire->leqxDuplicate && ! $livewire->alreadyExists),
+                    ->visible(fn ($livewire) => $livewire->searched && $livewire->leqxDuplicate && ! $livewire->alreadyExists && ! $livewire->deceasedDate),
 
                 Forms\Components\Group::make([
                     Forms\Components\Section::make('Identificación del Paciente')
@@ -401,13 +456,13 @@ class CreateSigteSurgicalEntry extends CreateRecord
 
                 ])
                     ->columnSpanFull()
-                    ->visible(fn ($livewire) => $livewire->searched && ! $livewire->alreadyExists),
+                    ->visible(fn ($livewire) => $livewire->searched && ! $livewire->alreadyExists && ! $livewire->deceasedDate),
             ]);
     }
 
     protected function getFormActions(): array
     {
-        if (! $this->searched || $this->alreadyExists) {
+        if (! $this->searched || $this->alreadyExists || $this->deceasedDate) {
             return [];
         }
 
