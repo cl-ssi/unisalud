@@ -53,6 +53,11 @@ class CreateSigteSurgicalEntry extends CreateRecord
 
     public bool $leqxDuplicate = false;
 
+    /** Specialty and procedure of the matching row in the uploaded "LE Quirúrgica" file. */
+    public ?string $leqxSpecialty = null;
+
+    public ?string $leqxProcedure = null;
+
     /** RUN is in neither upload from "Base de Datos SIGTE" (LE CNE / LE Quirúrgica). */
     public bool $notInUploads = false;
 
@@ -100,6 +105,7 @@ class CreateSigteSurgicalEntry extends CreateRecord
             : null;
         $this->alreadyExists = (bool) $this->existingEntry;
         $this->leqxDuplicate = SigteBaseDeDatos::isRunInLeqxList($rut);
+        $this->leqxSpecialty = $this->leqxProcedure = null;
         $this->notInUploads = ! $this->leqxDuplicate && ! SigteBaseDeDatos::isRunInLecneList($rut);
         $this->deceasedDate = $this->findDeathDate($rut);
         $this->searched = true;
@@ -129,6 +135,7 @@ class CreateSigteSurgicalEntry extends CreateRecord
         // this user (address, contact info, identity — e.g. from a prior "LE
         // CNE" upload) takes precedence.
         $leqxRow = $this->leqxDuplicate ? SigteBaseDeDatos::getLeqxRowData($rut) : null;
+        [$this->leqxSpecialty, $this->leqxProcedure] = $leqxRow ? self::leqxSpecialtyAndProcedure($leqxRow) : [null, null];
 
         $fillData = array_merge(
             $leqxRow ? $this->leqxFillData($leqxRow) : [],
@@ -204,6 +211,35 @@ class CreateSigteSurgicalEntry extends CreateRecord
         }
 
         return $date;
+    }
+
+    /**
+     * [specialty, procedure] from a "LE Quirúrgica" row. The specialty comes
+     * from a column whose name contains "ESPECIALIDAD", else PRESTA_EST (the
+     * establishment's own name for the procedure); the procedure is the
+     * FONASA code (PRESTA_MIN) with its name when it is in our table.
+     */
+    private static function leqxSpecialtyAndProcedure(array $row): array
+    {
+        $normalize = fn (string $v) => strtr(strtoupper($v), ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'á' => 'A', 'é' => 'E', 'í' => 'I', 'ó' => 'O', 'ú' => 'U']);
+
+        $specialty = null;
+        foreach ($row as $key => $value) {
+            if (str_contains($normalize((string) $key), 'ESPECIALIDAD') && trim((string) $value) !== '') {
+                $specialty = trim((string) $value);
+                break;
+            }
+        }
+        $specialty ??= trim((string) ($row['PRESTA_EST'] ?? '')) ?: null;
+
+        $code = trim((string) ($row['PRESTA_MIN'] ?? ''));
+        $procedure = null;
+        if ($code !== '') {
+            $name = SigteSurgicalProcedureCode::whereRaw('LOWER(code) = ?', [strtolower($code)])->value('text');
+            $procedure = $name ? "{$code} - {$name}" : $code;
+        }
+
+        return [$specialty, $procedure];
     }
 
     private function leqxFillData(array $row): array
@@ -384,13 +420,15 @@ class CreateSigteSurgicalEntry extends CreateRecord
 
                 Forms\Components\Placeholder::make('leqx_duplicate_alert')
                     ->label('')
-                    ->content(function () {
+                    ->content(function ($livewire) {
                         $fecha = SigteBaseDeDatos::getLeqxUploadMeta()['fecha'] ?? null;
 
                         return new HtmlString(
                             '⚠ Este paciente figura en la Lista de Espera Quirúrgica de otra especialidad (LE Quirúrgica'
                             . ($fecha ? ', cargada el ' . e($fecha) : '')
-                            . '). Verifique antes de continuar.'
+                            . '). Verifique antes de continuar.<br>'
+                            . '<strong>Especialidad:</strong> ' . e($livewire->leqxSpecialty ?: 'No informada en el archivo')
+                            . ($livewire->leqxProcedure ? '<br><strong>Prestación:</strong> ' . e($livewire->leqxProcedure) : '')
                         );
                     })
                     ->columnSpanFull()
