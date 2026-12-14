@@ -6,8 +6,14 @@ use App\Jobs\TestQueueJob;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return view('welcome');
-});
+    // Si ya tiene sesión iniciada, no mostrar el login
+    if (auth()->check()) {
+        return redirect('/admin');
+    }
+
+    return view('layouts.bt4.welcome');
+})->name('welcome');
+
 
 /** 
  * Rutas para login y logout con clave única y local
