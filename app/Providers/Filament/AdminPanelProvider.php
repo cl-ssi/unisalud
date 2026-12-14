@@ -39,6 +39,7 @@ class AdminPanelProvider extends PanelProvider
             ->default()
             ->id('admin')
             ->path('admin')
+            ->favicon(asset($favicon = (file_exists(public_path('favicon-' . config('app.env') . '.ico')) ? 'favicon-' . config('app.env') . '.ico' : 'favicon.ico')) . '?v=' . filemtime(public_path($favicon)))
             ->login(Login::class)
             ->renderHook(
                 'panels::auth.login.form.after',

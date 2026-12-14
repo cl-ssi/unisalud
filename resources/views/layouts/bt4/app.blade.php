@@ -9,7 +9,8 @@
 
     <title>{{ config('app.name', 'Servicio de Salud') }} @yield('title')</title>
 
-    <link href="{{ asset('favicon.ico') }}" rel="icon" type="image/x-icon">
+    <link href="{{ asset($f = (file_exists(public_path('favicon-' . config('app.env') . '.ico')) ? 'favicon-' . config('app.env') . '.ico' : 'favicon.ico')) . '?v=' . filemtime(public_path($f)) }}"
+        rel="icon" type="image/x-icon">
 
     <!-- Fonts -->
     <link rel="dns-prefetch" href="//fonts.gstatic.com">
