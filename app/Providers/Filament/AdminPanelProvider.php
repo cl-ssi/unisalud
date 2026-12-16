@@ -3,6 +3,7 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Auth\Login;
+use App\Filament\Auth\RequestPasswordReset;
 use App\Filament\Widgets;
 
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
@@ -41,6 +42,7 @@ class AdminPanelProvider extends PanelProvider
             ->path('admin')
             ->favicon(asset($favicon = (file_exists(public_path('favicon-' . config('app.env') . '.ico')) ? 'favicon-' . config('app.env') . '.ico' : 'favicon.ico')) . '?v=' . filemtime(public_path($favicon)))
             ->login(Login::class)
+            ->passwordReset(RequestPasswordReset::class)
             ->renderHook(
                 'panels::auth.login.form.after',
                 fn() => view('auth.socialite.claveunica')

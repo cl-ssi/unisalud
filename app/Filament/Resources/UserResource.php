@@ -14,6 +14,7 @@ use App\Enums\Gender;
 use App\Enums\Sex;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Illuminate\Validation\Rules\Password;
 use App\Filament\Imports\ConditionImporter;
 use App\Filament\Imports\WaitlistImporter;
 use Filament\Tables\Actions\ImportAction;
@@ -80,10 +81,6 @@ class UserResource extends Resource
                 Forms\Components\TextInput::make('team')
                     ->hidden(auth()->user()->cannot('be god'))
                     ->maxLength(255),
-                Forms\Components\TextInput::make('password')
-                    ->hidden(auth()->user()->cannot('be god'))
-                    ->password()
-                    ->maxLength(255),
                 Forms\Components\Toggle::make('claveunica')
                     ->hidden(auth()->user()->cannot('be god'))
                     ->default(1),
@@ -97,6 +94,39 @@ class UserResource extends Resource
                 Forms\Components\DateTimePicker::make('email_verified_at')
                     ->hidden(auth()->user()->cannot('be god'))
                     ->label('Fecha de Verificación Email'),
+                Forms\Components\Section::make('Acceso al sistema')
+                    ->description('El usuario ingresa con su RUN y esta contraseña. El correo se usa para recuperarla.')
+                    ->hidden(auth()->user()->cannot('be god'))
+                    ->columns(2)
+                    ->schema([
+                        Forms\Components\TextInput::make('email')
+                            ->label('Correo electrónico')
+                            ->email()
+                            ->unique(ignoreRecord: true)
+                            ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? $state : null)
+                            ->maxLength(255)
+                            ->columnSpanFull(),
+                        // Vacía no se envía al guardar, para no borrar la contraseña existente
+                        Forms\Components\TextInput::make('password')
+                            ->label(fn (string $operation): string => $operation === 'create' ? 'Contraseña' : 'Nueva contraseña')
+                            ->helperText(fn (string $operation): ?string => $operation === 'create' ? null : 'Dejar en blanco para mantener la actual.')
+                            ->password()
+                            ->revealable()
+                            ->autocomplete('new-password')
+                            ->rule(Password::default())
+                            ->same('password_confirmation')
+                            ->validationAttribute('contraseña')
+                            ->dehydrated(fn (?string $state): bool => filled($state))
+                            ->maxLength(255),
+                        Forms\Components\TextInput::make('password_confirmation')
+                            ->label('Confirmar contraseña')
+                            ->password()
+                            ->revealable()
+                            ->autocomplete('new-password')
+                            ->requiredWith('password')
+                            ->validationAttribute('confirmación de contraseña')
+                            ->dehydrated(false),
+                    ]),
             ]);
     }
 
