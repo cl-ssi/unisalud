@@ -113,6 +113,24 @@ class UserPasswordTest extends TestCase
         $this->assertTrue(Hash::check('clave-nueva', $user->fresh()->password));
     }
 
+    public function test_reset_mail_is_in_spanish_even_if_the_app_locale_is_english(): void
+    {
+        app()->setLocale('en');
+        config(['mail.default' => 'array', 'queue.default' => 'sync']);
+        $user = $this->user();
+
+        Livewire::test(RequestPasswordReset::class)
+            ->fillForm(['email' => $user->email])->call('request');
+
+        $mail = app('mailer')->getSymfonyTransport()->messages()->sole()->getOriginalMessage();
+
+        $this->assertSame('Restablecer contraseña', $mail->getSubject());
+        foreach (['¡Hola!', 'Recibes este correo', 'Este enlace expirará en 60 minutos', 'Saludos,', 'Si tienes problemas'] as $text) {
+            $this->assertStringContainsString($text, $mail->getHtmlBody());
+        }
+        $this->assertStringNotContainsString('Reset Password', $mail->getHtmlBody());
+    }
+
     public function test_accounts_without_password_or_unknown_get_the_same_answer_and_no_mail(): void
     {
         Notification::fake();

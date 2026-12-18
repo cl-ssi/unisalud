@@ -14,6 +14,7 @@ use Carbon\Carbon;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Models\Contracts\HasName;
 use Filament\Panel;
+use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -28,7 +29,7 @@ use Spatie\Permission\Traits\HasRoles;
 // use App\Observers\UserObserver;
 
 // #[ObservedBy([UserObserver::class])]
-class User extends Authenticatable implements FilamentUser, HasName
+class User extends Authenticatable implements FilamentUser, HasName, HasLocalePreference
 {
     use HasFactory, Notifiable, SoftDeletes, HasRoles;
 
@@ -95,6 +96,14 @@ class User extends Authenticatable implements FilamentUser, HasName
     {
         // Let's prevent impersonating other users
         return auth()->user()->can('be god');
+    }
+
+    /**
+     * Idioma de las notificaciones y correos, independiente de APP_LOCALE
+     */
+    public function preferredLocale(): string
+    {
+        return 'es';
     }
 
     public function getFilamentName(): string
